@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  ./aoc setup DAY [--offline]       Create a day and cache its puzzle input
+  ./aoc run DAY PART [--example]    Run part 1 or 2 with the selected input
+
+Use --offline to create the day without downloading input.
+USAGE
+}
+
+fail() {
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+save_new_file() {
+  local temporary_file=$1 target=$2
+  if [[ -f $target ]]; then
+    return
+  fi
+  [[ ! -e $target && ! -L $target ]] || fail "Expected a file at $target."
+  mv -n -- "$temporary_file" "$target" || [[ -f $target ]] || fail "Could not save $target."
+}
+
+download_input() (
+  if [[ -f $input ]]; then
+    printf 'Using cached input %s\n' "$input"
+    return
+  fi
+
+  [[ -r .aoc-auth ]] || fail "Create .aoc-auth as described in README.md, or use --offline."
+  {
+    IFS= read -r session || true
+    IFS= read -r contact || true
+  } < .aoc-auth
+  [[ $session =~ ^[[:alnum:]]+$ ]] || fail "Put the session cookie value on the first line of .aoc-auth."
+  [[ $contact == ?*@?* && $contact != *[[:space:]]* ]] || fail "Put a contact email on the second line of .aoc-auth."
+
+  temporary_input=$(mktemp "inputs/.${day_name}.XXXXXX")
+  trap 'rm -f -- "$temporary_input"' EXIT
+
+  response=$(curl --disable --silent --show-error --max-time 30 \
+    --header @- --user-agent "advent_of_code_2026 ($contact)" \
+    --output "$temporary_input" --write-out '%{http_code} %{content_type}' \
+    "https://adventofcode.com/2026/day/$day/input" <<< "Cookie: session=$session") \
+    || fail "Could not download Day $day input. Run setup again to retry."
+
+  if [[ $response != '200 text/plain'* || ! -s $temporary_input ]]; then
+    fail "Could not download Day $day input ($response). Check that the puzzle is unlocked and your session cookie is current."
+  fi
+
+  save_new_file "$temporary_input" "$input"
+  printf 'Input ready at %s\n' "$input"
+)
+
+scaffold_day() (
+  mkdir -p src/days inputs
+
+  if [[ ! -f $source_file ]]; then
+    temporary_source=$(mktemp "$source_file.XXXXXX")
+    trap 'rm -f -- "$temporary_source"' EXIT
+    cat > "$temporary_source" <<'GLEAM'
+import advent_of_code_2026
+
+pub fn main() -> Nil {
+  advent_of_code_2026.run(part1, part2)
+}
+
+pub fn part1(_input: String) -> String {
+  panic as "Implement part 1"
+}
+
+pub fn part2(_input: String) -> String {
+  panic as "Implement part 2"
+}
+GLEAM
+    save_new_file "$temporary_source" "$source_file"
+  fi
+
+  [[ -e $example ]] || touch -- "$example"
+  printf 'Day %s scaffold ready at %s\n' "$day" "$source_file"
+)
+
+case "${1:-}" in
+  ''|-h|--help) usage; exit 0 ;;
+  setup|run) ;;
+  *) fail "Unknown command '$1'. Run ./aoc --help for usage." ;;
+esac
+
+case "${2:-}" in
+  [1-9]|0[1-9]|1[0-2]) day=$((10#$2)) ;;
+  *) fail 'Choose a day from 1 to 12.' ;;
+esac
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+printf -v day_name 'day_%02d' "$day"
+module="days/$day_name"
+source_file="src/$module.gleam"
+input="inputs/$day_name.txt"
+example="inputs/$day_name.example.txt"
+
+case "$1" in
+  setup)
+    [[ $# -le 3 && ( -z ${3:-} || $3 == --offline ) ]] \
+      || fail 'Usage: ./aoc setup DAY [--offline]'
+    scaffold_day
+
+    if [[ ${3:-} != --offline ]]; then
+      download_input
+    fi
+    ;;
+  run)
+    [[ $# -ge 3 && $# -le 4 && ( -z ${4:-} || $4 == --example ) ]] \
+      || fail 'Usage: ./aoc run DAY PART [--example]'
+    [[ $3 == 1 || $3 == 2 ]] || fail 'Choose part 1 or 2.'
+    [[ -f $source_file ]] || fail "Run ./aoc setup $day to create $source_file."
+
+    if [[ ${4:-} == --example ]]; then
+      input=$example
+      [[ -f $input ]] || fail "Save your example in $input."
+    else
+      [[ -f $input ]] || fail "Run ./aoc setup $day to download $input."
+    fi
+
+    exec gleam run --no-print-progress --module "$module" -- "$3" "$input"
+    ;;
+esac
