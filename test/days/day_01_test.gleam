@@ -1,26 +1,11 @@
 import days/day_01
-import simplifile
+
+const example_input = "1\n2\n3\n4\n4\n5\n5\n6\n6\n"
 
 pub fn part1_test() {
-  let filename = "inputs/day_01.example.txt"
-  let assert Ok(input) = simplifile.read(filename)
-
-  let ids = day_01.most_frequent_ids(input)
-  let result = day_01.multiply_ids(ids)
-
-  let expected = 186_276
-
-  assert result == expected
+  assert day_01.part1(example_input) == "120"
 }
 
 pub fn part2_test() {
-  let filename = "inputs/day_01.example.txt"
-  let assert Ok(input) = simplifile.read(filename)
-
-  let ids = day_01.least_frequent_ids(input)
-  let result = day_01.multiply_ids(ids)
-
-  let expected = 193_050
-
-  assert result == expected
+  assert day_01.part2(example_input) == "6"
 }
